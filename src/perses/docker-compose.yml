@@ -1,0 +1,224 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Perses, packaged unmodified
+    # from the upstream project's
+    # Docker Hub image
+    # persesdev/perses, version-
+    # pinned to the
+    # v0.55.1-distroless-debug tag
+    # for amd64 and arm64
+    # (verified from the Docker
+    # Hub API), not latest. The
+    # plain v0.55.1 and
+    # v0.55.1-distroless tags are
+    # the same image without any
+    # shell or probe tool; the
+    # upstream distroless-debug
+    # variant of the same release
+    # adds BusyBox, which the
+    # start wrapper and the
+    # healthcheck need. The image
+    # OCI labels point at
+    # github.com/perses/perses and
+    # the binary reports version
+    # 0.55.1 (verified live).
+    # Licence: Apache-2.0
+    # (upstream LICENSE bundled
+    # verbatim as
+    # upstream-LICENSE.txt);
+    # Prometheus is a trademark of
+    # its owner.
+    # Perses is a dashboard tool
+    # for observability data: you
+    # connect data sources such as
+    # Prometheus and build panels
+    # with queries, variables and
+    # layouts, in one container on
+    # this one port. State is kept
+    # as JSON files (file database,
+    # no external DB).
+    image: persesdev/perses:v0.55.1-distroless-debug
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The TOS data folder is
+    # mounted at /perses. On first
+    # start the wrapper seeds
+    # config.yaml (mode 600, never
+    # overwritten) and generates a
+    # random encryption key into
+    # encryption.key (mode 600).
+    # Dashboards, users and
+    # settings live under
+    # /perses/data as JSON files.
+    # Privacy: anyone who can read
+    # the app data folder can read
+    # your dashboards and the
+    # encryption key; keep the
+    # folder private. Deleting the
+    # app data folder deletes
+    # everything.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/perses
+    # HTTP port only (8080 inside
+    # the container, Perses' own
+    # port) at <NAS>:18928.
+    # Native authentication is
+    # ENABLED (see below), but the
+    # HTTP is unencrypted and the
+    # unauthenticated /metrics
+    # endpoint exposes process
+    # metrics: trusted LAN only,
+    # never expose it to the
+    # internet (see the .lang,
+    # disclosed in all 26
+    # languages). This is the only
+    # published port.
+    ports:
+      - "18928:8080"
+    # Only the timezone and a
+    # loopback proxy bypass are
+    # set. No credential is
+    # packaged; the account is
+    # created by sign-up on first
+    # start and the encryption key
+    # is generated into the data
+    # folder by the wrapper.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - no_proxy=127.0.0.1,localhost
+    # user: "0:0" is DELIBERATE for
+    # the start wrapper only: the
+    # wrapper must seed
+    # config.yaml, generate the
+    # encryption key and chown the
+    # TOS data folder to uid
+    # 65532, then it drops
+    # privileges with BusyBox
+    # chpst (present in the
+    # distroless-debug image,
+    # verified) and Perses itself
+    # runs as the unprivileged
+    # nonroot user uid/gid 65532,
+    # the image's own default
+    # user. No privileged mode,
+    # host networking or device
+    # access is needed (8080 is
+    # above the privileged port
+    # range). This root-start
+    # reason is disclosed in the
+    # .lang in all 26 languages
+    # and in the submission
+    # Remarks.
+    user: "0:0"
+    # Authentication: native auth
+    # is enabled in the seeded
+    # config.yaml and no default
+    # credential is packaged. On
+    # first start, sign up for
+    # your own account right away,
+    # then restart the app: once
+    # an account exists the
+    # wrapper sets
+    # disable_sign_up via the
+    # environment, so no further
+    # accounts can be registered
+    # (verified live: sign-up is
+    # refused after the restart).
+    # Every signed-in user has
+    # full permissions
+    # (guest_permissions in the
+    # seeded config; without them
+    # a signed-in user cannot even
+    # create a project, verified
+    # live), so treat the account
+    # as the administrator. If you
+    # delete every user file under
+    # data/users, sign-up opens
+    # again on the next start.
+    # Third-party API disclosure:
+    # Perses itself sends no
+    # analytics or telemetry; it
+    # only connects to the data
+    # sources (for example a
+    # Prometheus server) and
+    # identity providers that you
+    # configure, sending your
+    # queries and any credentials
+    # you store for them to those
+    # servers. This is disclosed
+    # in the .lang in all 26
+    # languages.
+    entrypoint:
+      - /busybox/sh
+      - -c
+      - |
+        export PATH=/busybox:$PATH
+        set -e
+        mkdir -p /perses/data
+        if [ ! -f /perses/encryption.key ]; then
+          tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 32 > /perses/encryption.key
+          chmod 600 /perses/encryption.key
+        fi
+        if [ ! -f /perses/config.yaml ]; then
+          cat > /perses/config.yaml <<'EOF'
+        # Perses configuration, seeded on first start and never
+        # overwritten. Edit with the NAS file manager and restart
+        # the app to apply changes.
+        # Authentication is ENABLED with native accounts. Sign up
+        # for your own account immediately after first start, then
+        # restart the app: once an account exists the start
+        # wrapper disables sign-up automatically, so no further
+        # accounts can be registered. Every signed-in user has
+        # full permissions (guest_permissions below), so treat the
+        # account as the administrator and keep the port on your
+        # trusted LAN only. The encryption key in encryption.key
+        # protects stored data-source secrets; keep it private and
+        # do not delete it.
+        database:
+          file:
+            folder: "/perses/data"
+            extension: "json"
+        security:
+          enable_auth: true
+          encryption_key_file: "/perses/encryption.key"
+          authentication:
+            disable_sign_up: false
+            providers:
+              enable_native: true
+          authorization:
+            provider:
+              native:
+                enable: true
+                guest_permissions:
+                  - actions: ["*"]
+                    scopes: ["*"]
+        EOF
+          chmod 600 /perses/config.yaml
+        fi
+        if ls /perses/data/users/*.json >/dev/null 2>&1; then
+          export PERSES_SECURITY_AUTHENTICATION_DISABLE_SIGN_UP=true
+        fi
+        chown -R 65532:65532 /perses
+        exec chpst -u 65532:65532 /bin/perses --config=/perses/config.yaml --log.level=error
+    # Healthcheck probes Perses'
+    # own /api/v1/health endpoint
+    # with BusyBox wget (present
+    # in the distroless-debug
+    # image, verified live) and
+    # requires a successful HTTP
+    # response, so it passes when
+    # Perses serves and fails when
+    # nothing listens.
+    healthcheck:
+      test: ["CMD", "/busybox/sh", "-c", "export PATH=/busybox:$PATH; wget -q -O /dev/null http://127.0.0.1:8080/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18928
+    protocol: http
