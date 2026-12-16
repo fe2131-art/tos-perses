@@ -88,30 +88,15 @@ services:
     environment:
       - TZ=${TZ:-Asia/Shanghai}
       - no_proxy=127.0.0.1,localhost
-    # user: "0:0" is DELIBERATE for
-    # the start wrapper only: the
-    # wrapper must seed
-    # config.yaml, generate the
-    # encryption key and chown the
-    # TOS data folder to uid
-    # 65532, then it drops
-    # privileges with BusyBox
-    # chpst (present in the
-    # distroless-debug image,
-    # verified) and Perses itself
-    # runs as the unprivileged
-    # nonroot user uid/gid 65532,
-    # the image's own default
-    # user. No privileged mode,
-    # host networking or device
-    # access is needed (8080 is
-    # above the privileged port
-    # range). This root-start
-    # reason is disclosed in the
-    # .lang in all 26 languages
-    # and in the submission
-    # Remarks.
-    user: "0:0"
+    # Non-root: the container runs as the unprivileged nonroot
+    # user uid/gid 65532, the image's own default user. The
+    # start wrapper only seeds config.yaml, generates the
+    # encryption key and prepares the TOS data folder, which
+    # the installer already owns to this user, then runs
+    # Perses directly as 65532. No privileged mode, host
+    # networking or device access is needed (8080 is above
+    # the privileged port range).
+    user: "65532:65532"
     # Authentication: native auth
     # is enabled in the seeded
     # config.yaml and no default
@@ -154,7 +139,7 @@ services:
       - /busybox/sh
       - -c
       - |
-        export PATH=/busybox:$PATH
+        export PATH=/busybox:$$PATH
         set -e
         mkdir -p /perses/data
         if [ ! -f /perses/encryption.key ]; then
@@ -201,7 +186,7 @@ services:
           export PERSES_SECURITY_AUTHENTICATION_DISABLE_SIGN_UP=true
         fi
         chown -R 65532:65532 /perses
-        exec chpst -u 65532:65532 /bin/perses --config=/perses/config.yaml --log.level=error
+        exec /bin/perses --config=/perses/config.yaml --log.level=error
     # Healthcheck probes Perses'
     # own /api/v1/health endpoint
     # with BusyBox wget (present
@@ -212,7 +197,7 @@ services:
     # Perses serves and fails when
     # nothing listens.
     healthcheck:
-      test: ["CMD", "/busybox/sh", "-c", "export PATH=/busybox:$PATH; wget -q -O /dev/null http://127.0.0.1:8080/api/v1/health"]
+      test: ["CMD", "/busybox/sh", "-c", "export PATH=/busybox:$$PATH; wget -q -O /dev/null http://127.0.0.1:8080/api/v1/health"]
       interval: 30s
       timeout: 10s
       retries: 3
